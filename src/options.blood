@@ -1,0 +1,50 @@
+namespace changeloggen
+
+pub struct Options {
+    pub output: str,
+    pub tag_from: Option<str>,
+    pub tag_to: Option<str>,
+    pub help: bool,
+}
+
+priv fn default_options() -> Options {
+    Options {
+        output: "CHANGELOG.md",
+        tag_from: .None,
+        tag_to: .None,
+        help: false,
+    }
+}
+
+pub fn usage_text() -> str {
+    "Usage: changeloggen [OPTIONS]\n\nOptions:\n  --output PATH    Write to PATH instead of CHANGELOG.md\n  --tag-from TAG   Include commits after TAG\n  --tag-to TAG     Include commits up to TAG and label the release\n  -h, --help       Show this help\n"
+}
+
+pub fn parse_options(args: Vec<str>) -> Result<Options, str> {
+    let output: str = "CHANGELOG.md"
+    let tag_from: Option<str> = .None
+    let tag_to: Option<str> = .None
+    let i: u64 = 0
+    while i < args.len() {
+        let arg: str = args[i].clone()
+        if arg == "-h" || arg == "--help" {
+            return .Ok(Options { output, tag_from, tag_to, help: true })
+        } else if arg == "--output" || arg == "--tag-from" || arg == "--tag-to" {
+            if i + 1 >= args.len() { return .Err("$arg requires a value") }
+            i += 1
+            let value: str = args[i].clone()
+            if value.is_empty() { return .Err("$arg requires a non-empty value") }
+            if arg == "--output" {
+                output = value
+            } else if arg == "--tag-from" {
+                tag_from = .Some(value)
+            } else {
+                tag_to = .Some(value)
+            }
+        } else {
+            return .Err("unknown argument: $arg")
+        }
+        i += 1
+    }
+    .Ok(Options { output, tag_from, tag_to, help: false })
+}

@@ -2,4 +2,5 @@ Package {
     name: "changeloggen"
     src: "src"
     entry: "changeloggen.main"
+    toolchain: "0.0.25"
 }

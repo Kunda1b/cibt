@@ -1,0 +1,41 @@
+namespace changeloggen
+
+test "parse default options" {
+    let result = parse_options([])
+    assert result.is_ok()
+    let options = result.ok() ?? default_options()
+    assert options.output == "CHANGELOG.md"
+    assert options.tag_from.is_none()
+    assert options.tag_to.is_none()
+    assert !options.help
+}
+
+test "parse output and tag options" {
+    let result = parse_options(["--output", "docs/CHANGELOG.md", "--tag-from", "v1.0.0", "--tag-to", "v2.0.0"])
+    assert result.is_ok()
+    let options = result.ok() ?? default_options()
+    assert options.output == "docs/CHANGELOG.md"
+    assert (options.tag_from ?? "") == "v1.0.0"
+    assert (options.tag_to ?? "") == "v2.0.0"
+}
+
+test "reject missing option values" {
+    let result = parse_options(["--output"])
+    assert result.is_err()
+    let message = result.err() ?? ""
+    assert message.contains("requires a value")
+}
+
+test "reject unknown arguments" {
+    let result = parse_options(["--unknown"])
+    assert result.is_err()
+    let message = result.err() ?? ""
+    assert message.contains("unknown argument")
+}
+
+test "parse help" {
+    let result = parse_options(["--help"])
+    assert result.is_ok()
+    let options = result.ok() ?? default_options()
+    assert options.help
+}
