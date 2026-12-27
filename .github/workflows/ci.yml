@@ -30,7 +30,8 @@ jobs:
         run: blood lint
       - name: Test
         run: blood test --engine native
-      - name: Build and integration test
+      - name: Build and integration tests
         run: |
           blood build -o "$RUNNER_TEMP/cibt"
           tests/integration.sh "$RUNNER_TEMP/cibt"
+          tests/github_integration.sh "$RUNNER_TEMP/cibt"

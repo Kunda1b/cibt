@@ -5,6 +5,15 @@ pub struct Options {
     pub tag_from: Option<str>,
     pub tag_to: Option<str>,
     pub help: bool,
+    pub revision: Option<str>,
+    pub author: Option<str>,
+    pub since: Option<str>,
+    pub until: Option<str>,
+    pub include_merges: bool,
+    pub github_repo: Option<str>,
+    pub github_ref: Option<str>,
+    pub github_pr: Option<u64>,
+    pub github_issue: Option<u64>,
 }
 
 priv fn default_options() -> Options {
@@ -13,38 +22,111 @@ priv fn default_options() -> Options {
         tag_from: .None,
         tag_to: .None,
         help: false,
+        revision: .None,
+        author: .None,
+        since: .None,
+        until: .None,
+        include_merges: false,
+        github_repo: .None,
+        github_ref: .None,
+        github_pr: .None,
+        github_issue: .None,
     }
 }
 
 pub fn usage_text() -> str {
-    "Usage: cibt [OPTIONS]\n\nOptions:\n  --output PATH    Write to PATH instead of CHANGELOG.md\n  --tag-from TAG   Include commits after TAG\n  --tag-to TAG     Include commits up to TAG and label the release\n  -h, --help       Show this help\n"
+    "Usage: cibt [OPTIONS]\n\nGeneral and local Git options:\n  --output PATH       Write to PATH instead of CHANGELOG.md\n  --tag-from TAG      Include commits after TAG\n  --tag-to TAG        Include commits through TAG and label the release\n  --ref REF           Start from REF instead of HEAD\n  --author TEXT       Only include commits matching TEXT\n  --since DATE        Only include commits since DATE\n  --until DATE        Only include commits until DATE\n  --merges            Include merge commits in local and GitHub modes\n\nGitHub options (require gh authentication):\n  --github-repo OWNER/REPO  Read commits from GitHub\n  --github-ref REF          GitHub branch, tag, or SHA (default: repository default)\n  --github-pr NUMBER        Read one pull request instead of commits\n  --github-issue NUMBER     Read one issue instead of commits\n  -h, --help                Show this help\n"
+}
+
+priv fn valid_github_repo(value: str) -> bool {
+    for i in 0..value.len() {
+        let c: u8 = value.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '_' || c == '.' || c == '/') {
+            return false
+        }
+    }
+    let slash: u64 = value.find("/") ?? value.len()
+    if slash == 0 || slash + 1 >= value.len() || value.ends_with("/") { return false }
+    !value[slash + 1..value.len()].contains("/")
+}
+
+priv fn validate_options(options: Options) -> Result<(), str> {
+    let github = options.github_repo.is_some()
+    let selector = options.github_pr.is_some() || options.github_issue.is_some()
+    if !github && (options.github_ref.is_some() || selector) {
+        return .Err("GitHub options require --github-repo")
+    }
+    if !github && options.revision.is_some() && options.tag_to.is_some() {
+        return .Err("--ref cannot be combined with --tag-to")
+    }
+    if github {
+        if options.tag_from.is_some() || options.tag_to.is_some() || options.revision.is_some() ||
+            options.author.is_some() || options.since.is_some() || options.until.is_some() {
+            return .Err("GitHub mode cannot be combined with local Git options")
+        }
+        if options.github_pr.is_some() && options.github_issue.is_some() {
+            return .Err("choose only one of --github-pr and --github-issue")
+        }
+        if selector && options.github_ref.is_some() {
+            return .Err("--github-ref cannot be combined with --github-pr or --github-issue")
+        }
+        if options.github_repo is .Some(repo) && !valid_github_repo(repo) {
+            return .Err("--github-repo must be OWNER/REPO")
+        }
+    }
+    .Ok(())
 }
 
 pub fn parse_options(args: Vec<str>) -> Result<Options, str> {
-    let output: str = "CHANGELOG.md"
-    let tag_from: Option<str> = .None
-    let tag_to: Option<str> = .None
+    let options = default_options()
     let i: u64 = 0
     while i < args.len() {
         let arg: str = args[i].clone()
         if arg == "-h" || arg == "--help" {
-            return .Ok(Options { output, tag_from, tag_to, help: true })
-        } else if arg == "--output" || arg == "--tag-from" || arg == "--tag-to" {
+            options.help = true
+            return .Ok(options)
+        } else if arg == "--merges" {
+            options.include_merges = true
+        } else if arg == "--output" || arg == "--tag-from" || arg == "--tag-to" ||
+            arg == "--ref" || arg == "--author" || arg == "--since" || arg == "--until" ||
+            arg == "--github-repo" || arg == "--github-ref" || arg == "--github-pr" || arg == "--github-issue" {
             if i + 1 >= args.len() { return .Err("$arg requires a value") }
             i += 1
             let value: str = args[i].clone()
             if value.is_empty() { return .Err("$arg requires a non-empty value") }
             if arg == "--output" {
-                output = value
+                options.output = value
             } else if arg == "--tag-from" {
-                tag_from = .Some(value)
+                options.tag_from = .Some(value)
+            } else if arg == "--tag-to" {
+                options.tag_to = .Some(value)
+            } else if arg == "--ref" {
+                options.revision = .Some(value)
+            } else if arg == "--author" {
+                options.author = .Some(value)
+            } else if arg == "--since" {
+                options.since = .Some(value)
+            } else if arg == "--until" {
+                options.until = .Some(value)
+            } else if arg == "--github-repo" {
+                options.github_repo = .Some(value)
+            } else if arg == "--github-ref" {
+                options.github_ref = .Some(value)
+            } else if arg == "--github-pr" {
+                let number: u64 = std.num.parse_u64(value) ?? 0
+                if number == 0 { return .Err("$arg must be a positive integer") }
+                options.github_pr = .Some(number)
             } else {
-                tag_to = .Some(value)
+                let number: u64 = std.num.parse_u64(value) ?? 0
+                if number == 0 { return .Err("$arg must be a positive integer") }
+                options.github_issue = .Some(number)
             }
         } else {
             return .Err("unknown argument: $arg")
         }
         i += 1
     }
-    .Ok(Options { output, tag_from, tag_to, help: false })
+    validate_options(options)?
+    .Ok(options)
 }

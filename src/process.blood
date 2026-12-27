@@ -1,0 +1,29 @@
+namespace cibt
+
+pub struct CommandResult {
+    pub stdout: str,
+    pub stderr: str,
+}
+
+pub fn command_output(program: str, cwd: str, args: Vec<str>) -> Result<CommandResult, str>
+    needs { std.sys.Process }
+{
+    let cmd = std.sys.command(program)
+    if !cwd.is_empty() { cmd.cwd = cwd.clone() }
+    for arg in args { cmd.args.push(arg.clone()) }
+    let output = match (try std.sys.Process.run_status(cmd)) {
+        .Ok(value) => value,
+        .Err(_) => return .Err("could not run $program"),
+    }
+    match output.status {
+        std.sys.Exit.Code { code } => {
+            if code == 0 {
+                .Ok(CommandResult { stdout: output.stdout, stderr: output.stderr })
+            } else {
+                let error = output.stderr.trim()
+                if error.is_empty() { .Err("$program command failed") } else { .Err(error) }
+            }
+        },
+        _ => .Err("$program command failed"),
+    }
+}

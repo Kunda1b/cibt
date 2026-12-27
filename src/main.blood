@@ -3,35 +3,33 @@ namespace cibt
 priv fn git_output_in(cwd: str, args: Vec<str>) -> Result<str, str>
     needs { std.sys.Process }
 {
-    let cmd = std.sys.command("git")
-    if !cwd.is_empty() { cmd.cwd = cwd.clone() }
-    for arg in args { cmd.args.push(arg.clone()) }
-    let output = match (try std.sys.Process.run_status(cmd)) {
-        .Ok(value) => value,
-        .Err(_) => return .Err("could not run git"),
-    }
-    match output.status {
-        std.sys.Exit.Code { code } => {
-            if code == 0 {
-                .Ok(output.stdout)
-            } else {
-                let error = output.stderr.trim()
-                if error.is_empty() { .Err("git command failed") } else { .Err(error) }
-            }
-        },
-        _ => .Err("git command failed"),
+    match command_output("git", cwd, args) {
+        .Ok(result) => .Ok(result.stdout),
+        .Err(message) => .Err(message),
     }
 }
 
-priv fn log_arguments(tag_from: Option<str>, tag_to: Option<str>) -> Vec<str> {
-    let args: Vec<str> = ["log", "--no-merges", "--format=%B%x00"]
-    if tag_from is .Some(from) {
-        if tag_to is .Some(to) {
+priv fn log_arguments(options: Options, format: str, first_only: bool) -> Vec<str> {
+    let args: Vec<str> = ["log"]
+    if first_only { args.push("-1") }
+    if !options.include_merges { args.push("--no-merges") }
+    args.push("--format=$format")
+    if options.author is .Some(value) { args.push("--author=$value") }
+    if options.since is .Some(value) { args.push("--since=$value") }
+    if options.until is .Some(value) { args.push("--until=$value") }
+    if options.revision is .Some(reference) {
+        if options.tag_from is .Some(from) {
+            args.push("$from..$reference")
+        } else {
+            args.push(reference.clone())
+        }
+    } else if options.tag_from is .Some(from) {
+        if options.tag_to is .Some(to) {
             args.push("$from..$to")
         } else {
             args.push("$from..HEAD")
         }
-    } else if tag_to is .Some(to) {
+    } else if options.tag_to is .Some(to) {
         args.push(to.clone())
     }
     args
@@ -47,31 +45,24 @@ priv fn clean_version(raw: str) -> str {
     }
 }
 
-priv fn release_date(cwd: str, revision: str) -> str
+priv fn release_for(cwd: str, options: Options) -> (str, str)
     needs { std.sys.Process }
 {
-    let args: Vec<str> = ["log", "-1", "--format=%cs", revision.clone()]
-    match git_output_in(cwd, args) {
-        .Ok(value) => value.trim(),
-        .Err(_) => "",
-    }
-}
-
-priv fn release_for(cwd: str, tag_to: Option<str>) -> (str, str)
-    needs { std.sys.Process }
-{
-    if tag_to is .Some(tag) {
-        let version = clean_version(tag)
-        let date = release_date(cwd, tag)
-        (version, date)
+    let version = if options.tag_to is .Some(tag) {
+        clean_version(tag)
     } else {
-        let described = match git_output_in(cwd, ["describe", "--tags", "--exact-match", "HEAD"]) {
+        let target = if options.revision is .Some(value) { value.clone() } else { "HEAD" }
+        let described = match git_output_in(cwd, ["describe", "--tags", "--exact-match", target]) {
             .Ok(value) => value,
             .Err(_) => "",
         }
-        let date = release_date(cwd, "HEAD")
-        (clean_version(described), date)
+        clean_version(described)
     }
+    let date = match git_output_in(cwd, log_arguments(options, "%cs", true)) {
+        .Ok(value) => value.trim(),
+        .Err(_) => "",
+    }
+    (version, date)
 }
 
 priv fn head_exists(cwd: str) -> bool
@@ -94,27 +85,10 @@ priv fn ensure_parent(path: str) -> Result<(), str>
     }
 }
 
-priv fn generate_from_repo_in(cwd: str, options: Options) -> Result<(), str>
-    needs { std.sys.Process, std.sys.Fs }
+priv fn write_markdown(options: Options, markdown: str, root: str) -> Result<(), str>
+    needs { std.sys.Fs }
 {
-    let root = match git_output_in(cwd, ["rev-parse", "--show-toplevel"]) {
-        .Ok(value) => value.trim(),
-        .Err(message) => return .Err(message),
-    }
-    let has_head = head_exists(root)
-    let (version, date) = release_for(root, options.tag_to)
-    let messages = match git_output_in(root, log_arguments(options.tag_from, options.tag_to)) {
-        .Ok(value) => value,
-        .Err(message) => {
-            if !has_head && options.tag_from.is_none() && options.tag_to.is_none() {
-                ""
-            } else {
-                return .Err(message)
-            }
-        },
-    }
-    let markdown = generate_markdown(parse_commits(messages), version, date)
-    let path: str = if options.output.starts_with("/") {
+    let path: str = if options.output.starts_with("/") || root.is_empty() {
         options.output.clone()
     } else {
         std.path.join(root, options.output)
@@ -124,6 +98,37 @@ priv fn generate_from_repo_in(cwd: str, options: Options) -> Result<(), str>
         .Ok(_) => .Ok(()),
         .Err(_) => .Err("could not write $path"),
     }
+}
+
+priv fn generate_from_repo_in(cwd: str, options: Options) -> Result<(), str>
+    needs { std.sys.Process, std.sys.Fs }
+{
+    let root = match git_output_in(cwd, ["rev-parse", "--show-toplevel"]) {
+        .Ok(value) => value.trim(),
+        .Err(message) => return .Err(message),
+    }
+    let has_head = head_exists(root)
+    let (version, date) = release_for(root, options)
+    let messages = match git_output_in(root, log_arguments(options, "%B%x00", false)) {
+        .Ok(value) => value,
+        .Err(message) => {
+            if !has_head && options.tag_from.is_none() && options.tag_to.is_none() && options.revision.is_none() {
+                ""
+            } else {
+                return .Err(message)
+            }
+        },
+    }
+    let markdown = generate_markdown(parse_commits(messages), version, date)
+    write_markdown(options, markdown, root)
+}
+
+priv fn generate_github(options: Options) -> Result<(), str>
+    needs { std.sys.Process, std.sys.Fs }
+{
+    let result = read_github(options)?
+    let markdown = generate_markdown(result.commits, result.version, result.date)
+    write_markdown(options, markdown, "")
 }
 
 priv fn print_out(text: str) -> bool
@@ -147,7 +152,12 @@ pub fn main() -> u8 {
                 if options.help {
                     if print_out(usage_text()) { 0 } else { 1 }
                 } else {
-                    match generate_from_repo_in(".", options) {
+                    let generated = if options.github_repo.is_some() {
+                        generate_github(options)
+                    } else {
+                        generate_from_repo_in(".", options)
+                    }
+                    match generated {
                         .Ok(_) => {
                             if print_out("CHANGELOG.md generated\n") { 0 } else { 1 }
                         },
