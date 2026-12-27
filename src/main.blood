@@ -1,47 +1,30 @@
 namespace changeloggen
 
-priv struct Options {
-    output: str,
-    tag_from: Option<str>,
-    tag_to: Option<str>,
-}
-
-priv fn parse_options() -> Options needs { std.sys.Env } {
-    let output: str = "CHANGELOG.md"
-    let tag_from: Option<str> = .None
-    let tag_to: Option<str> = .None
-    let i: u64 = 0
-    while true {
-        let .Some(arg) = std.sys.Env.arg(i) else { break }
-        if arg == "--output" {
-            i += 1
-            let .Some(value) = std.sys.Env.arg(i) else { break }
-            output = value
-        } else if arg == "--tag-from" {
-            i += 1
-            let .Some(value) = std.sys.Env.arg(i) else { break }
-            tag_from = .Some(value)
-        } else if arg == "--tag-to" {
-            i += 1
-            let .Some(value) = std.sys.Env.arg(i) else { break }
-            tag_to = .Some(value)
-        }
-        i += 1
-    }
-    Options { output, tag_from, tag_to }
-}
-
-priv fn git_output(args: Vec<str>) -> str
+priv fn git_output_in(cwd: str, args: Vec<str>) -> Result<str, str>
     needs { std.sys.Process }
-    fails { std.sys.IoError, std.sys.Nonzero }
 {
     let cmd = std.sys.command("git")
+    if !cwd.is_empty() { cmd.cwd = cwd.clone() }
     for arg in args { cmd.args.push(arg.clone()) }
-    std.sys.Process.run(cmd)?.stdout
+    let output = match (try std.sys.Process.run_status(cmd)) {
+        .Ok(value) => value,
+        .Err(_) => return .Err("could not run git"),
+    }
+    match output.status {
+        std.sys.Exit.Code { code } => {
+            if code == 0 {
+                .Ok(output.stdout)
+            } else {
+                let error = output.stderr.trim()
+                if error.is_empty() { .Err("git command failed") } else { .Err(error) }
+            }
+        },
+        _ => .Err("git command failed"),
+    }
 }
 
 priv fn log_arguments(tag_from: Option<str>, tag_to: Option<str>) -> Vec<str> {
-    let args: Vec<str> = ["log", "--no-merges", "--format=%s"]
+    let args: Vec<str> = ["log", "--no-merges", "--format=%B%x00"]
     if tag_from is .Some(from) {
         if tag_to is .Some(to) {
             args.push("$from..$to")
@@ -54,33 +37,127 @@ priv fn log_arguments(tag_from: Option<str>, tag_to: Option<str>) -> Vec<str> {
     args
 }
 
-priv fn generate_from_repo(options: Options) -> ()
-    needs { std.sys.Process, std.sys.Fs }
-    fails { std.sys.IoError, std.sys.Nonzero }
+priv fn clean_version(raw: str) -> str {
+    let value = raw.trim()
+    if value.is_empty() { return "unreleased" }
+    if (value.starts_with("v") || value.starts_with("V")) && value.len() > 1 {
+        value[1..value.len()].clone()
+    } else {
+        value
+    }
+}
+
+priv fn release_date(cwd: str, revision: str) -> str
+    needs { std.sys.Process }
 {
-    let root: str = git_output(["rev-parse", "--show-toplevel"])?.trim()
-    let subjects: str = git_output(log_arguments(options.tag_from, options.tag_to))?
-    let markdown: str = generate_markdown(parse_commits(subjects))
+    let args: Vec<str> = ["log", "-1", "--format=%cs", revision.clone()]
+    match git_output_in(cwd, args) {
+        .Ok(value) => value.trim(),
+        .Err(_) => "",
+    }
+}
+
+priv fn release_for(cwd: str, tag_to: Option<str>) -> (str, str)
+    needs { std.sys.Process }
+{
+    if tag_to is .Some(tag) {
+        let version = clean_version(tag)
+        let date = release_date(cwd, tag)
+        (version, date)
+    } else {
+        let described = match git_output_in(cwd, ["describe", "--tags", "--exact-match", "HEAD"]) {
+            .Ok(value) => value,
+            .Err(_) => "",
+        }
+        let date = release_date(cwd, "HEAD")
+        (clean_version(described), date)
+    }
+}
+
+priv fn head_exists(cwd: str) -> bool
+    needs { std.sys.Process }
+{
+    match git_output_in(cwd, ["rev-parse", "--verify", "HEAD"]) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}
+
+priv fn ensure_parent(path: str) -> Result<(), str>
+    needs { std.sys.Fs }
+{
+    let parent = std.path.parent(path) ?? ""
+    if parent.is_empty() || parent == "." { return .Ok(()) }
+    match (try std.sys.Fs.make_dir_all(parent)) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err("could not create directory $parent"),
+    }
+}
+
+priv fn generate_from_repo_in(cwd: str, options: Options) -> Result<(), str>
+    needs { std.sys.Process, std.sys.Fs }
+{
+    let root = match git_output_in(cwd, ["rev-parse", "--show-toplevel"]) {
+        .Ok(value) => value.trim(),
+        .Err(message) => return .Err(message),
+    }
+    let has_head = head_exists(root)
+    let (version, date) = release_for(root, options.tag_to)
+    let messages = match git_output_in(root, log_arguments(options.tag_from, options.tag_to)) {
+        .Ok(value) => value,
+        .Err(message) => {
+            if !has_head && options.tag_from.is_none() && options.tag_to.is_none() {
+                ""
+            } else {
+                return .Err(message)
+            }
+        },
+    }
+    let markdown = generate_markdown(parse_commits(messages), version, date)
     let path: str = if options.output.starts_with("/") {
         options.output.clone()
     } else {
         std.path.join(root, options.output)
     }
-    std.sys.write_text(path, markdown)?
+    ensure_parent(path)?
+    match (try std.sys.write_text(path, markdown)) {
+        .Ok(_) => .Ok(()),
+        .Err(_) => .Err("could not write $path"),
+    }
+}
+
+priv fn print_out(text: str) -> bool
+    needs { std.sys.Stdio }
+{
+    match (try std.sys.Stdio.write_out(std.bytes.of_str(text))) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
 }
 
 pub fn main() -> u8 {
     provide { std.sys.Host } {
-        let options = parse_options()
-        try {
-            generate_from_repo(options)?
-            std.sys.Stdio.write_out(std.bytes.of_str("CHANGELOG.md generated\n"))?
-            0
-        } catch {
-            _ => {
-                std.sys.Stdio.eprintln("changeloggen: could not generate CHANGELOG.md")
-                1
-            }
+        match parse_options(std.os.args()) {
+            .Err(message) => {
+                std.sys.Stdio.eprintln("changeloggen: $message")
+                std.sys.Stdio.eprintln(usage_text())
+                2
+            },
+            .Ok(options) => {
+                if options.help {
+                    if print_out(usage_text()) { 0 } else { 1 }
+                } else {
+                    match generate_from_repo_in(".", options) {
+                        .Ok(_) => {
+                            if print_out("CHANGELOG.md generated\n") { 0 } else { 1 }
+                        },
+                        .Err(message) => {
+                            std.sys.Stdio.eprintln("changeloggen: $message")
+                            1
+                        },
+                    }
+                }
+            },
         }
     }
 }

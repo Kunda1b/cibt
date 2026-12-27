@@ -1,18 +1,13 @@
 namespace changeloggen
 
-test "parse conventional commit with scope" {
-    let commit = parse_commit("feat(api): add endpoint")
+test "parse conventional commit with scope and body" {
+    let commit = parse_commit("feat(api): add endpoint\n\nBody line.")
     assert commit.conventional
     assert commit.typ == "feat"
     assert commit.scope == "api"
     assert commit.description == "add endpoint"
-}
-
-test "parse commit without scope" {
-    let commits = parse_commits("fix: correct parser\n")
-    assert commits.len() == 1
-    assert commits[0].typ == "fix"
-    assert commits[0].description == "correct parser"
+    assert !commit.breaking
+    assert commit.message.contains("Body line.")
 }
 
 test "normalize type and accept breaking marker" {
@@ -20,16 +15,51 @@ test "normalize type and accept breaking marker" {
     assert commit.conventional
     assert commit.typ == "feat"
     assert commit.scope == "api"
-    assert commit.description == "add endpoint"
+    assert commit.breaking
 }
 
-test "render groups sections and keeps other commits" {
-    let commits = parse_commits("feat: add feature\nfix(core): fix bug\nnot conventional\n")
-    let markdown = generate_markdown(commits)
+test "detect breaking footer" {
+    let commit = parse_commit("fix: correct parser\n\nBREAKING CHANGE: old API removed")
+    assert commit.conventional
+    assert commit.breaking
+}
+
+test "parse delimiter separated full messages" {
+    let commits = parse_commits("fix: correct parser\u{0}not conventional\n\nbody text\u{0}")
+    assert commits.len() == 2
+    assert commits[0].typ == "fix"
+    assert commits[0].description == "correct parser"
+    assert !commits[1].conventional
+    assert commits[1].message.contains("body text")
+}
+
+test "render release metadata sections and other commits" {
+    let commits = parse_commits("feat: add feature\u{0}fix(core)!: fix bug\u{0}not conventional\u{0}")
+    let markdown = generate_markdown(commits, "1.2.3", "2024-01-15")
+    assert markdown.contains("## [1.2.3] - 2024-01-15")
+    assert markdown.contains("### Breaking Changes")
     assert markdown.contains("### Features")
     assert markdown.contains("- add feature")
     assert markdown.contains("### Bug Fixes")
     assert markdown.contains("- (core): fix bug")
     assert markdown.contains("### Other")
     assert markdown.contains("- not conventional")
+}
+
+test "render unreleased without a date" {
+    let markdown = generate_markdown([], "unreleased", "")
+    assert markdown.contains("## [Unreleased]")
+}
+
+test "retain unknown commit bodies" {
+    let commits = parse_commits("custom: odd\n\nCustom body\u{0}")
+    let markdown = generate_markdown(commits, "unreleased", "")
+    assert markdown.contains("Custom body")
+}
+
+test "treat malformed headers as other commits" {
+    let commit = parse_commit("not a conventional commit")
+    assert !commit.conventional
+    let spaced_marker = parse_commit("feat(api) !: invalid")
+    assert !spaced_marker.conventional
 }
