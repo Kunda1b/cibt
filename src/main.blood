@@ -1,4 +1,4 @@
-namespace changeloggen
+namespace cibt
 
 priv fn git_output_in(cwd: str, args: Vec<str>) -> Result<str, str>
     needs { std.sys.Process }
@@ -139,7 +139,7 @@ pub fn main() -> u8 {
     provide { std.sys.Host } {
         match parse_options(std.os.args()) {
             .Err(message) => {
-                std.sys.Stdio.eprintln("changeloggen: $message")
+                std.sys.Stdio.eprintln("cibt: $message")
                 std.sys.Stdio.eprintln(usage_text())
                 2
             },
@@ -152,7 +152,7 @@ pub fn main() -> u8 {
                             if print_out("CHANGELOG.md generated\n") { 0 } else { 1 }
                         },
                         .Err(message) => {
-                            std.sys.Stdio.eprintln("changeloggen: $message")
+                            std.sys.Stdio.eprintln("cibt: $message")
                             1
                         },
                     }
