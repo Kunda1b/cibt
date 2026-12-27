@@ -1,4 +1,4 @@
-namespace changeloggen
+namespace cibt
 
 pub struct Options {
     pub output: str,
@@ -17,7 +17,7 @@ priv fn default_options() -> Options {
 }
 
 pub fn usage_text() -> str {
-    "Usage: changeloggen [OPTIONS]\n\nOptions:\n  --output PATH    Write to PATH instead of CHANGELOG.md\n  --tag-from TAG   Include commits after TAG\n  --tag-to TAG     Include commits up to TAG and label the release\n  -h, --help       Show this help\n"
+    "Usage: cibt [OPTIONS]\n\nOptions:\n  --output PATH    Write to PATH instead of CHANGELOG.md\n  --tag-from TAG   Include commits after TAG\n  --tag-to TAG     Include commits up to TAG and label the release\n  -h, --help       Show this help\n"
 }
 
 pub fn parse_options(args: Vec<str>) -> Result<Options, str> {

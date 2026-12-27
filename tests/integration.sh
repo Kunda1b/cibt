@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-input=${1:?usage: tests/integration.sh /path/to/changeloggen}
+input=${1:?usage: tests/integration.sh /path/to/cibt}
 binary="$(cd "$(dirname "$input")" && pwd)/$(basename "$input")"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -56,7 +56,7 @@ printf 'stale content\n' > "$tmp/current.md"
 grep -q '## \[Unreleased\] - 2024-03-04' "$tmp/current.md"
 grep -q 'Body remains visible.' "$tmp/current.md"
 
-"$binary" --help | grep -q 'Usage: changeloggen'
+"$binary" --help | grep -q 'Usage: cibt'
 if "$binary" --unknown >"$tmp/unknown.out" 2>&1; then
     echo 'unknown option unexpectedly succeeded' >&2
     exit 1

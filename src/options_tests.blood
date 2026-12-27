@@ -1,4 +1,4 @@
-namespace changeloggen
+namespace cibt
 
 test "parse default options" {
     let result = parse_options([])

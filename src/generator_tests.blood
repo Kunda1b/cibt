@@ -1,4 +1,4 @@
-namespace changeloggen
+namespace cibt
 
 test "parse conventional commit with scope and body" {
     let commit = parse_commit("feat(api): add endpoint\n\nBody line.")

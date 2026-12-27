@@ -1,4 +1,4 @@
-# changeloggen
+# cibt
 
 A zero-config Conventional Commits changelog generator written in [Blood](https://github.com/anomalyco/blood).
 
@@ -40,8 +40,8 @@ Install Blood 0.0.25 and Clang 16 or newer, then run:
 blood check
 blood lint
 blood test --engine native
-blood build -o /tmp/changeloggen
-tests/integration.sh /tmp/changeloggen
+blood build -o /tmp/cibt
+tests/integration.sh /tmp/cibt
 ```
 
 The integration suite creates temporary Git repositories and covers tagged releases, tag ranges, breaking footers, commit bodies, nested output paths, CLI errors, help, and empty repositories. The GitHub Actions workflow runs the same checks with a checksum-verified Blood toolchain.
