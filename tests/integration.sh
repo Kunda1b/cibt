@@ -47,6 +47,29 @@ grep -q '### Breaking Changes' "$tmp/range.md"
 grep -q 'old API removed' "$tmp/range.md"
 ! grep -q -- '- add API' "$tmp/range.md"
 
+(
+    cd "$repo"
+    "$binary" --ref v1.0.0 --output "$tmp/ref.md"
+)
+grep -q '## \[1.0.0\] - 2024-01-02' "$tmp/ref.md"
+grep -q -- '- add API' "$tmp/ref.md"
+! grep -q -- '- (core): fix bug' "$tmp/ref.md"
+
+(
+    cd "$repo"
+    "$binary" --since 2024-02-01 --until 2024-02-28 --output "$tmp/filtered.md"
+)
+grep -q '## \[Unreleased\] - 2024-02-03' "$tmp/filtered.md"
+grep -q -- '- (core): fix bug' "$tmp/filtered.md"
+! grep -q -- '- add API' "$tmp/filtered.md"
+
+(
+    cd "$repo"
+    "$binary" --author Nobody --output "$tmp/author.md"
+)
+! grep -q -- '- add API' "$tmp/author.md"
+! grep -q -- '- (core): fix bug' "$tmp/author.md"
+
 printf 'stale content\n' > "$tmp/current.md"
 (
     cd "$repo"

@@ -1,0 +1,93 @@
+namespace cibt
+
+@derive(std.Json)
+priv struct GithubCommit {
+    commit: GithubCommitDetail = GithubCommitDetail {},
+    parents: Vec<GithubParent> = [],
+}
+
+@derive(std.Json)
+priv struct GithubParent {
+    sha: str = "",
+}
+
+@derive(std.Json)
+priv struct GithubCommitDetail {
+    message: str = "",
+}
+
+@derive(std.Json)
+priv struct GithubItem {
+    title: str = "",
+    body: Option<str> = .None,
+}
+
+pub struct GithubResult {
+    pub commits: Vec<Commit>,
+    pub version: str,
+    pub date: str,
+}
+
+priv fn gh_api(endpoint: str, paginate: bool, reference: Option<str>) -> Result<str, str>
+    needs { std.sys.Process }
+{
+    let args: Vec<str> = ["api", "--method", "GET"]
+    if paginate { args.push("--paginate") }
+    args.push(endpoint.clone())
+    if reference is .Some(value) {
+        args.push("--raw-field")
+        args.push("sha=$value")
+    }
+    match command_output("gh", "", args) {
+        .Ok(result) => .Ok(result.stdout),
+        .Err(message) => .Err(message),
+    }
+}
+
+priv fn github_item(title: str, body: Option<str>) -> Commit {
+    let message = if body is .Some(value) && !value.is_empty() {
+        "$title\n\n$value"
+    } else {
+        title.clone()
+    }
+    parse_commit(message)
+}
+
+pub fn read_github(options: Options) -> Result<GithubResult, str>
+    needs { std.sys.Process }
+{
+    if options.github_repo is .None { return .Err("--github-repo is required") }
+    let repo = options.github_repo ?? ""
+    if options.github_pr is .Some(number) {
+        let json = gh_api("repos/$repo/pulls/$number", false, .None)?
+        let item = std.json.decode<GithubItem>(json) catch {
+            std.json.Bad { .. } => return .Err("invalid GitHub pull request response"),
+        }
+        return .Ok(GithubResult {
+            commits: [github_item(item.title, item.body)],
+            version: "unreleased",
+            date: "",
+        })
+    }
+    if options.github_issue is .Some(number) {
+        let json = gh_api("repos/$repo/issues/$number", false, .None)?
+        let item = std.json.decode<GithubItem>(json) catch {
+            std.json.Bad { .. } => return .Err("invalid GitHub issue response"),
+        }
+        return .Ok(GithubResult {
+            commits: [github_item(item.title, item.body)],
+            version: "unreleased",
+            date: "",
+        })
+    }
+    let json = gh_api("repos/$repo/commits?per_page=100", true, options.github_ref)?
+    let items = std.json.decode<Vec<GithubCommit>>(json) catch {
+        std.json.Bad { .. } => return .Err("invalid GitHub commits response"),
+    }
+    let commits: Vec<Commit> = []
+    for item in items {
+        if !options.include_merges && item.parents.len() > 1 { continue }
+        if !item.commit.message.is_empty() { commits.push(parse_commit(item.commit.message)) }
+    }
+    .Ok(GithubResult { commits, version: "unreleased", date: "" })
+}

@@ -39,3 +39,45 @@ test "parse help" {
     let options = result.ok() ?? default_options()
     assert options.help
 }
+
+test "parse local Git filters" {
+    let result = parse_options(["--ref", "main", "--author", "Ada", "--since", "2024-01-01", "--until", "2024-12-31", "--merges"])
+    assert result.is_ok()
+    let options = result.ok() ?? default_options()
+    assert (options.revision ?? "") == "main"
+    assert (options.author ?? "") == "Ada"
+    assert (options.since ?? "") == "2024-01-01"
+    assert (options.until ?? "") == "2024-12-31"
+    assert options.include_merges
+}
+
+test "parse GitHub commit options" {
+    let result = parse_options(["--github-repo", "owner/repo", "--github-ref", "main"])
+    assert result.is_ok()
+    let options = result.ok() ?? default_options()
+    assert (options.github_repo ?? "") == "owner/repo"
+    assert (options.github_ref ?? "") == "main"
+}
+
+test "require repository for GitHub selectors" {
+    let result = parse_options(["--github-pr", "42"])
+    assert result.is_err()
+}
+
+test "reject mixed source options" {
+    let commits_and_tags = parse_options(["--github-repo", "owner/repo", "--tag-from", "v1.0.0"])
+    assert commits_and_tags.is_err()
+    let pr_and_issue = parse_options(["--github-repo", "owner/repo", "--github-pr", "1", "--github-issue", "2"])
+    assert pr_and_issue.is_err()
+}
+
+test "validate GitHub repository and numbers" {
+    let invalid_repo = parse_options(["--github-repo", "owner"])
+    assert invalid_repo.is_err()
+    let unsafe_repo = parse_options(["--github-repo", "owner/repo?x=1"])
+    assert unsafe_repo.is_err()
+    let invalid_pr = parse_options(["--github-repo", "owner/repo", "--github-pr", "not-a-number"])
+    assert invalid_pr.is_err()
+    let conflicting_revisions = parse_options(["--ref", "main", "--tag-to", "v1.0.0"])
+    assert conflicting_revisions.is_err()
+}
