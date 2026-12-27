@@ -1,0 +1,86 @@
+namespace changeloggen
+
+priv struct Options {
+    output: str,
+    tag_from: Option<str>,
+    tag_to: Option<str>,
+}
+
+priv fn parse_options() -> Options needs { std.sys.Env } {
+    let output: str = "CHANGELOG.md"
+    let tag_from: Option<str> = .None
+    let tag_to: Option<str> = .None
+    let i: u64 = 0
+    while true {
+        let .Some(arg) = std.sys.Env.arg(i) else { break }
+        if arg == "--output" {
+            i += 1
+            let .Some(value) = std.sys.Env.arg(i) else { break }
+            output = value
+        } else if arg == "--tag-from" {
+            i += 1
+            let .Some(value) = std.sys.Env.arg(i) else { break }
+            tag_from = .Some(value)
+        } else if arg == "--tag-to" {
+            i += 1
+            let .Some(value) = std.sys.Env.arg(i) else { break }
+            tag_to = .Some(value)
+        }
+        i += 1
+    }
+    Options { output, tag_from, tag_to }
+}
+
+priv fn git_output(args: Vec<str>) -> str
+    needs { std.sys.Process }
+    fails { std.sys.IoError, std.sys.Nonzero }
+{
+    let cmd = std.sys.command("git")
+    for arg in args { cmd.args.push(arg.clone()) }
+    std.sys.Process.run(cmd)?.stdout
+}
+
+priv fn log_arguments(tag_from: Option<str>, tag_to: Option<str>) -> Vec<str> {
+    let args: Vec<str> = ["log", "--no-merges", "--format=%s"]
+    if tag_from is .Some(from) {
+        if tag_to is .Some(to) {
+            args.push("$from..$to")
+        } else {
+            args.push("$from..HEAD")
+        }
+    } else if tag_to is .Some(to) {
+        args.push(to.clone())
+    }
+    args
+}
+
+priv fn generate_from_repo(options: Options) -> ()
+    needs { std.sys.Process, std.sys.Fs }
+    fails { std.sys.IoError, std.sys.Nonzero }
+{
+    let root: str = git_output(["rev-parse", "--show-toplevel"])?.trim()
+    let subjects: str = git_output(log_arguments(options.tag_from, options.tag_to))?
+    let markdown: str = generate_markdown(parse_commits(subjects))
+    let path: str = if options.output.starts_with("/") {
+        options.output.clone()
+    } else {
+        std.path.join(root, options.output)
+    }
+    std.sys.write_text(path, markdown)?
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let options = parse_options()
+        try {
+            generate_from_repo(options)?
+            std.sys.Stdio.write_out(std.bytes.of_str("CHANGELOG.md generated\n"))?
+            0
+        } catch {
+            _ => {
+                std.sys.Stdio.eprintln("changeloggen: could not generate CHANGELOG.md")
+                1
+            }
+        }
+    }
+}

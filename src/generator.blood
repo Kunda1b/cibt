@@ -1,0 +1,133 @@
+namespace changeloggen
+
+pub struct Commit {
+    pub typ: str,
+    pub scope: str,
+    pub description: str,
+    pub conventional: bool,
+}
+
+priv fn other_commit(subject: str) -> Commit {
+    Commit {
+        typ: "",
+        scope: "",
+        description: subject.clone(),
+        conventional: false,
+    }
+}
+
+priv fn valid_type(typ: str) -> bool {
+    if typ.is_empty() { return false }
+    for i in 0..typ.len() {
+        let c: u8 = typ.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn parse_commit(subject: str) -> Commit {
+    let colon: u64 = subject.find(":") ?? subject.len()
+    if colon == 0 || colon == subject.len() { return other_commit(subject) }
+
+    let open: u64 = subject.find("(") ?? subject.len()
+    let raw_type_end: u64 = if open < colon { open } else { colon }
+    let type_end: u64 = if raw_type_end > 0 && subject.byte(raw_type_end - 1) == '!' {
+        raw_type_end - 1
+    } else {
+        raw_type_end
+    }
+    let typ: str = std.text.ascii_lower_str(subject[0..type_end].clone())
+    if !valid_type(typ) { return other_commit(subject) }
+
+    let scope: str = if open < colon {
+        let close: u64 = subject.find(")") ?? subject.len()
+        if close <= open || close > colon { return other_commit(subject) }
+        subject[(open + 1)..close].trim()
+    } else {
+        ""
+    }
+
+    let description: str = subject[(colon + 1)..subject.len()].trim()
+    if description.is_empty() { return other_commit(subject) }
+
+    Commit {
+        typ,
+        scope,
+        description,
+        conventional: true,
+    }
+}
+
+pub fn parse_commits(output: str) -> Vec<Commit> {
+    let commits: Vec<Commit> = []
+    for subject in output.lines() {
+        if !subject.is_empty() { commits.push(parse_commit(subject)) }
+    }
+    commits
+}
+
+priv fn known_type(typ: str) -> bool {
+    typ == "feat" || typ == "fix" || typ == "docs" || typ == "style" ||
+        typ == "refactor" || typ == "perf" || typ == "test" || typ == "chore" ||
+        typ == "ci" || typ == "build" || typ == "revert"
+}
+
+priv fn render_section(mut out: str, commits: Vec<Commit>, typ: str, title: str) -> () {
+    let found: bool = false
+    for commit in commits {
+        if commit.conventional && commit.typ == typ {
+            if !found {
+                out.push("### $title\n\n")
+                found = true
+            }
+            if commit.scope.is_empty() {
+                out.push("- ${commit.description}\n")
+            } else {
+                out.push("- (${commit.scope}): ${commit.description}\n")
+            }
+        }
+    }
+    if found { out.push("\n") }
+}
+
+priv fn render_other(mut out: str, commits: Vec<Commit>) -> () {
+    let found: bool = false
+    for commit in commits {
+        if !commit.conventional || !known_type(commit.typ) {
+            if !found {
+                out.push("### Other\n\n")
+                found = true
+            }
+            if commit.conventional {
+                if commit.scope.is_empty() {
+                    out.push("- ${commit.typ}: ${commit.description}\n")
+                } else {
+                    out.push("- ${commit.typ}(${commit.scope}): ${commit.description}\n")
+                }
+            } else {
+                out.push("- ${commit.description}\n")
+            }
+        }
+    }
+    if found { out.push("\n") }
+}
+
+pub fn generate_markdown(commits: Vec<Commit>) -> str {
+    let out: str = "# Changelog\n\nAll notable changes to this project will be documented in this file.\n\n## Unreleased\n\n"
+    render_section(mut out, commits, "feat", "Features")
+    render_section(mut out, commits, "fix", "Bug Fixes")
+    render_section(mut out, commits, "perf", "Performance")
+    render_section(mut out, commits, "docs", "Documentation")
+    render_section(mut out, commits, "test", "Tests")
+    render_section(mut out, commits, "chore", "Other Changes")
+    render_section(mut out, commits, "style", "Styles")
+    render_section(mut out, commits, "refactor", "Refactoring")
+    render_section(mut out, commits, "ci", "CI / Automation")
+    render_section(mut out, commits, "build", "Build")
+    render_section(mut out, commits, "revert", "Reverts")
+    render_other(mut out, commits)
+    out.push("---\n")
+    out
+}

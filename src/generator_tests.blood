@@ -1,0 +1,35 @@
+namespace changeloggen
+
+test "parse conventional commit with scope" {
+    let commit = parse_commit("feat(api): add endpoint")
+    assert commit.conventional
+    assert commit.typ == "feat"
+    assert commit.scope == "api"
+    assert commit.description == "add endpoint"
+}
+
+test "parse commit without scope" {
+    let commits = parse_commits("fix: correct parser\n")
+    assert commits.len() == 1
+    assert commits[0].typ == "fix"
+    assert commits[0].description == "correct parser"
+}
+
+test "normalize type and accept breaking marker" {
+    let commit = parse_commit("FEAT(api)!: add endpoint")
+    assert commit.conventional
+    assert commit.typ == "feat"
+    assert commit.scope == "api"
+    assert commit.description == "add endpoint"
+}
+
+test "render groups sections and keeps other commits" {
+    let commits = parse_commits("feat: add feature\nfix(core): fix bug\nnot conventional\n")
+    let markdown = generate_markdown(commits)
+    assert markdown.contains("### Features")
+    assert markdown.contains("- add feature")
+    assert markdown.contains("### Bug Fixes")
+    assert markdown.contains("- (core): fix bug")
+    assert markdown.contains("### Other")
+    assert markdown.contains("- not conventional")
+}
